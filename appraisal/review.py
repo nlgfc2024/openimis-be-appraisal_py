@@ -56,7 +56,9 @@ def decision_preview(appraisal):
     that count (any No is INELIGIBLE, else any Pending CLARIFICATION, else ELIGIBLE; None while an item is
     unanswered), the ``results`` by key, the ``ineligible``, ``pending``, ``unanswered`` and ``changed`` keys, and
     ``problem``, the refusal that stops the decision now (an unanswered or changed item, or an incomplete document
-    check), or None."""
+    check), or None, and ``documents``, what keeps the document check open: [{"label", "status"}]."""
+    from appraisal.documents import documents_problems
+
     checklist = appraisal.items.filter(kind=AppraisalItem.Kind.ELIGIBILITY, is_deleted=False)
     items = {item.key: item for item in checklist}
     keys = [rule["key"] for rule in (appraisal.config_snapshot or {}).get("eligibility", [])]
@@ -78,16 +80,14 @@ def decision_preview(appraisal):
         problem = f"appraisal.answers_changed: review {', '.join(changed)} again"
     else:
         problem = None
-    if problem is None:
-        from appraisal.documents import documents_problems
-
-        problems = documents_problems(appraisal)
-        if problems:
-            listed = ", ".join(f"{label} ({status.lower()})" for label, status in problems)
-            problem = f"appraisal.documents_incomplete: {listed}"
+    documents = documents_problems(appraisal)
+    if problem is None and documents:
+        listed = ", ".join(f"{label} ({status.lower()})" for label, status in documents)
+        problem = f"appraisal.documents_incomplete: {listed}"
     return {"decision": decision, "results": results, "unanswered": unanswered, "changed": changed,
             "ineligible": [key for key, result in results.items() if result == Result.NO],
-            "pending": [key for key, result in results.items() if result == Result.PENDING], "problem": problem}
+            "pending": [key for key, result in results.items() if result == Result.PENDING], "problem": problem,
+            "documents": [{"label": label, "status": status} for label, status in documents]}
 
 
 def _decision(appraisal):

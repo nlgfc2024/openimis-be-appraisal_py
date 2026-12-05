@@ -30,6 +30,8 @@ enrolment's scoring helpers), so a partial rollout won't boot. Deploy in this or
 4. openimis-be-household_validation_py#48: `requires_json_ext`, which selects shortlisted applicants.
 5. This module and openimis-fe-appraisal_js, with their `openimis.json` entries in the backend and frontend hubs.
 6. The programme's configuration (for UMEP, nlgfc2024/coremis-configs#11), applied last.
+7. With `approval` on, a task group for source `appraisal` with the supervisors as members (completion policy
+   `ANY`). Without one the approval task can't be actioned, and a pending shortlist blocks running it again.
 
 ## Configuration
 
@@ -243,8 +245,9 @@ Annex 2B and the shortlist for physical due diligence (Operations Manual 4.1, st
   completion policy. It is a shared task (`benefit_plan_is_shared`): appraisals belong to no benefit plan, so
   plan-restricted approvers still see it. With a tasks_management that has no shared tasks, it is a plain task.
 - Approving needs `gql_mutation_approve_appraisal_perms`, and the approver can't be the officer who asked
-  (`appraisal.own_change`). Both are checked before the task completes, so a refused approval leaves the task open
-  for someone who may approve it. The officer who asked may still reject it, to withdraw the change.
+  (`appraisal.own_change`). Both are checked when the vote to approve is cast (`resolveTask`), so a refused vote is
+  not recorded and the supervisor sees why, and again before the task completes; the task stays open for someone who
+  may approve it. The officer who asked may still reject it, to withdraw the change.
 - A decision waiting for approval can't be returned for action (`appraisal.approval_pending`); approve or reject it
   first. The task names the applicant and the decision, not the national ID.
 - On approval the change is checked against the appraisals as they are now: the round must rank exactly as

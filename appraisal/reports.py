@@ -106,15 +106,15 @@ def appraisal_report(user, programme, round=None):
         programme=programme, round=round, status=AppraisalApproval.Status.PENDING, is_deleted=False), user) \
         .aggregate(shortlist=Count("id", filter=Q(kind=AppraisalApproval.Kind.SHORTLIST)),
                    eligibility=Count("id", filter=Q(kind=AppraisalApproval.Kind.ELIGIBILITY)))
+    changed_ids = set(AppraisalItem.objects.filter(appraisal_id__in=open_ids, basis_changed=True, is_deleted=False)
+                      .values_list("appraisal_id", flat=True))
     awaiting = {
         "not_started": sum(appraisal.status == Status.RECEIVED for appraisal in appraisals),
         "documents_to_review": documents["to_review"],
         "documents_outstanding": documents["outstanding"],
         "clarification": sum(appraisal.eligibility == Eligibility.CLARIFICATION
                              and appraisal.status in OPEN_STATUSES for appraisal in appraisals),
-        "answers_changed": AppraisalItem.objects.filter(appraisal_id__in=open_ids, basis_changed=True,
-                                                        is_deleted=False)
-        .values("appraisal_id").distinct().count(),
+        "answers_changed": len(changed_ids),
         "returned": sum(appraisal.status == Status.RETURNED for appraisal in appraisals),
         "eligibility_approval": approvals["eligibility"],
         "shortlist_approval": approvals["shortlist"],
@@ -131,4 +131,7 @@ def appraisal_report(user, programme, round=None):
         "breakdowns": breakdowns,
         "documents": documents,
         "awaiting": awaiting,
+        # Each appraisal once, however many of the awaiting counts it is in, so it never exceeds the total
+        "appraisals_awaiting": sum(appraisal.status in SCREENED or appraisal.id in changed_ids
+                                   for appraisal in appraisals),
     }

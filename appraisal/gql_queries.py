@@ -187,6 +187,8 @@ class AppraisalReportGQLType(graphene.ObjectType):
     breakdowns = graphene.List(ReportBreakdownGQLType)
     documents = graphene.Field(ReportDocumentsGQLType)
     awaiting = graphene.Field(ReportAwaitingGQLType)
+    appraisals_awaiting = graphene.Int(description="Appraisals awaiting action, each counted once: still being "
+                                                   "screened or returned, or scored with answers changed")
 
 
 class AppraisalChangeGQLType(graphene.ObjectType):

@@ -142,6 +142,24 @@ class ShortlistApprovalTest(ScoringTestCase):
         complete(approval.task_id, self.user, failed=True)
         self.assertEqual(AppraisalApproval.objects.get(id=approval.id).status, ApprovalStatus.REJECTED)
 
+    def test_a_vote_to_approve_from_the_officer_who_asked_is_refused_and_not_recorded(self):
+        """The refusal comes when the vote is cast, so the supervisor sees why, and no vote counts towards the
+        task group's policy; a vote to reject is left to the task group."""
+        scoring.shortlist_round(self.user, "UMEP", "2026-R1")
+        approval = AppraisalApproval.objects.get(kind="SHORTLIST")
+
+        with self.assertRaisesMessage(PermissionDenied, "appraisal.own_change"):
+            TaskService(self.user).resolve_task({"id": approval.task_id,
+                                                 "business_status": {str(self.user.id): "APPROVED"}})
+        self.assertNotIn(str(self.user.id), Task.objects.get(id=approval.task_id).business_status or {})
+
+        TaskService(self.supervisor).resolve_task({"id": approval.task_id,
+                                                   "business_status": {str(self.supervisor.id): "APPROVED"}})
+        TaskService(self.user).resolve_task({"id": approval.task_id,
+                                             "business_status": {str(self.user.id): "FAILED"}})
+        votes = Task.objects.get(id=approval.task_id).business_status
+        self.assertEqual((votes[str(self.supervisor.id)], votes[str(self.user.id)]), ("APPROVED", "FAILED"))
+
     def test_without_approval_the_shortlist_applies_at_once(self):
         configure(self, RULES)
         scoring.shortlist_round(self.user, "UMEP", "2026-R1")
@@ -252,6 +270,8 @@ class ReportTest(ScoringTestCase):
         self.assertEqual(report["breakdowns"][0]["counts"],
                          [{"key": "agriculture", "count": 2}, {"key": "", "count": 2}, {"key": "energy", "count": 1}])
         self.assertEqual((report["awaiting"]["returned"], report["awaiting"]["not_started"]), (1, 1))
+        # The returned and the not started one, each counted once whatever else they wait for
+        self.assertEqual(report["appraisals_awaiting"], 2)
         self.assertIsNone(appraisal_report(self.user, "OTHER"))
 
 
@@ -274,7 +294,7 @@ class ApprovalApiTest(openIMISGraphQLTestCase):
         response = self.query('{ appraisalApprovals(programme: "UMEP", kind: "SHORTLIST") '
                               '{ kind status requestedBy summary taskId } '
                               'appraisalReport(programme: "UMEP") { round total byStatus { key count } '
-                              'awaiting { shortlistApproval } documents { incomplete } } }', headers=headers)
+                              'awaiting { shortlistApproval } appraisalsAwaiting documents { incomplete } } }', headers=headers)
         data = json.loads(response.content)["data"]
         approval = data["appraisalApprovals"][0]
         self.assertEqual((approval["kind"], approval["status"], approval["requestedBy"]),
@@ -284,4 +304,4 @@ class ApprovalApiTest(openIMISGraphQLTestCase):
         report = data["appraisalReport"]
         self.assertEqual((report["round"], report["total"], report["byStatus"]),
                          ("2026-R1", 1, [{"key": "SCORED", "count": 1}]))
-        self.assertEqual(report["awaiting"]["shortlistApproval"], 1)
+        self.assertEqual((report["awaiting"]["shortlistApproval"], report["appraisalsAwaiting"]), (1, 0))

@@ -93,15 +93,42 @@ def _approval_problem(approval, user):
     return None
 
 
+def _signal_obj_data(kwargs):
+    signal_data = kwargs.get("data") or []
+    positional = signal_data[0] if signal_data else ()
+    obj_data = positional[0] if positional else None
+    return obj_data if isinstance(obj_data, dict) and obj_data.get("id") else None
+
+
+def authorize_task_vote(**kwargs):
+    """tasks_management resolve_task (before): refuse a vote to approve from a user who may not approve the change,
+    so the vote isn't recorded and the supervisor sees why. Without it the refusal only came at complete_task, after
+    the vote was stored, and the resolve still reported success. Votes to reject are left to the task group."""
+    from django.core.exceptions import PermissionDenied
+    from tasks_management.apps import TasksManagementConfig
+
+    obj_data = _signal_obj_data(kwargs)
+    status = (obj_data or {}).get("business_status")
+    approved = TasksManagementConfig.task_user_approved or "APPROVED"
+    if not isinstance(status, dict) or approved not in status.values():
+        return
+    approval = AppraisalApproval.objects.filter(task_id=obj_data["id"], status=ApprovalStatus.PENDING,
+                                                is_deleted=False).first()
+    user = getattr(kwargs.get("cls_"), "user", None)
+    if approval is None or user is None:
+        return
+    problem = _approval_problem(approval, user)
+    if problem:
+        raise PermissionDenied(problem)
+
+
 def authorize_task_completion(**kwargs):
     """tasks_management complete_task (before): refuse to approve an appraisal change the user may not approve, so
     the task stays open for someone who may. Rejecting is left to the task group."""
     from django.core.exceptions import PermissionDenied
 
-    signal_data = kwargs.get("data") or []
-    positional = signal_data[0] if signal_data else ()
-    obj_data = positional[0] if positional else None
-    if not isinstance(obj_data, dict) or not obj_data.get("id") or obj_data.get("failed"):
+    obj_data = _signal_obj_data(kwargs)
+    if obj_data is None or obj_data.get("failed"):
         return
     approval = AppraisalApproval.objects.filter(task_id=obj_data["id"], status=ApprovalStatus.PENDING,
                                                 is_deleted=False).first()

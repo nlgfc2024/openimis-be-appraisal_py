@@ -77,12 +77,14 @@ class AppraisalConfig(AppConfig):
             saved = _saved_config(self.name)
             self._load_config({**copy.deepcopy(DEFAULT_CONFIG), **(saved or {})})
             AppraisalConfig.config_error = None
-        except ValidationError as exc:
-            # A broken saved row disables this module's programmes, not the backend; defaults are never used silently
-            AppraisalConfig.config_error = "; ".join(exc.messages)
+        except Exception as exc:
+            # A broken saved row disables this module's programmes, not the backend; defaults are never used silently.
+            # Not only ValidationError: a malformed value can raise TypeError, an older enrolment ImportError
+            AppraisalConfig.config_error = ("; ".join(exc.messages) if isinstance(exc, ValidationError)
+                                            else f"{type(exc).__name__}: {exc}")
             self._load_config(copy.deepcopy(DEFAULT_CONFIG))
             logger.error("The saved %s configuration is invalid, so no programme is appraised until it is fixed: %s",
-                         self.name, AppraisalConfig.config_error)
+                         self.name, AppraisalConfig.config_error, exc_info=not isinstance(exc, ValidationError))
 
     def _validate_module_config(self, instance):
         """Reject an invalid configuration on save, before the next restart reads it."""

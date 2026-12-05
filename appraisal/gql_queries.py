@@ -167,9 +167,9 @@ class AppraisalGQLType(DjangoObjectType):
         return (self.json_ext or {}).get(SHORTLIST_GROUP)
 
     def resolve_can_reopen(self, info):
-        from appraisal.review import REOPENABLE
+        from appraisal.review import reopen_problem
 
-        return _allowed(info, "gql_mutation_return_appraisal_perms") and self.status in REOPENABLE
+        return _allowed(info, "gql_mutation_return_appraisal_perms") and reopen_problem(self) is None
 
     def resolve_submission_id(self, info):
         return self.submission_id

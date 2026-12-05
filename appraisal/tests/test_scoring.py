@@ -220,14 +220,20 @@ class ShortlistTest(ScoringTestCase):
         z = [self._eligible(minutes=i, answers={"biz_city": "ZA"}) for i in range(2)]
         elsewhere = self._eligible(answers={"biz_city": "MZ"})
 
+        # Without spillover a city with no quota has no place to win: refused, not quietly NOT_SHORTLISTED
+        with self.assertRaisesMessage(ValidationError, "appraisal.outside_quotas: 1 scored applicants match no "
+                                                       "quota"):
+            scoring.shortlist_round(self.user, "UMEP", "2026-R1")
+        self.assertEqual(Appraisal.objects.filter(status__in=scoring.OUTCOMES).count(), 0)
+        review.reopen_screening(self.user, elsewhere.id, "Mzuzu is not a programme city this round")
+
         summary = scoring.shortlist_round(self.user, "UMEP", "2026-R1")
 
         self.assertEqual(summary, {"blantyre": {"places": 2, "ranked": 3, "shortlisted": 2},
-                                   "zomba": {"places": 3, "ranked": 2, "shortlisted": 2},
-                                   None: {"places": 0, "ranked": 1, "shortlisted": 0}})
+                                   "zomba": {"places": 3, "ranked": 2, "shortlisted": 2}})
         self.assertEqual(self._statuses(b), [("SHORTLISTED", 1), ("SHORTLISTED", 2), ("NOT_SHORTLISTED", 3)])
         self.assertEqual(self._statuses(z), [("SHORTLISTED", 1), ("SHORTLISTED", 2)])
-        self.assertEqual(self._statuses([elsewhere]), [("NOT_SHORTLISTED", 1)])
+        self.assertEqual(self._statuses([elsewhere]), [("DESK_SCREENING", None)])
         self.assertEqual(Appraisal.objects.get(id=b[0].id).json_ext["shortlist_group"], "blantyre")
         self.assertNotIn("umep_desk_appraisal_status", Individual.objects.get(id=b[0].individual_id).json_ext)
 
@@ -243,6 +249,30 @@ class ShortlistTest(ScoringTestCase):
                                    None: {"places": 1, "ranked": 3, "shortlisted": 2}})
         self.assertEqual(self._statuses([in_zomba, *others]),
                          [("SHORTLISTED", 1), ("SHORTLISTED", 1), ("SHORTLISTED", 2), ("NOT_SHORTLISTED", 3)])
+
+    def test_with_spillover_applicants_outside_the_quotas_compete_for_the_rest(self):
+        configure(self, {**RULES, "shortlist": {"places": 1, "selection_strategy": {
+            "source": "SELF", "spillover": True, "quotas": [city_quota("zomba", "ZA", 1)]}}})
+        in_zomba = self._eligible(answers={"biz_city": "ZA"})
+        elsewhere = self._eligible(answers={"biz_city": "MZ"})
+
+        summary = scoring.shortlist_round(self.user, "UMEP", "2026-R1")
+
+        self.assertEqual(summary[None], {"places": 0, "ranked": 1, "shortlisted": 0})
+        self.assertEqual(self._statuses([in_zomba, elsewhere]), [("SHORTLISTED", 1), ("NOT_SHORTLISTED", 1)])
+
+    def test_the_outcome_never_overwrites_other_data_in_the_field(self):
+        configure(self, {**RULES, "shortlist": {"places": 1, "individual_field": "umep_desk_appraisal_status"}})
+        appraisal = self._eligible()
+        Individual.objects.filter(id=appraisal.individual_id).update(
+            json_ext={"umep_desk_appraisal_status": "VERIFIED_IN_FIELD"})
+
+        with self.assertRaisesMessage(ValidationError, "appraisal.individual_field_in_use"):
+            scoring.shortlist_round(self.user, "UMEP", "2026-R1")
+        # The run is one transaction: nothing changed, not even the scoring it started with
+        self.assertEqual(Appraisal.objects.get(id=appraisal.id).status, "ELIGIBLE")
+        self.assertEqual(Individual.objects.get(id=appraisal.individual_id).json_ext["umep_desk_appraisal_status"],
+                         "VERIFIED_IN_FIELD")
 
     def test_the_rules_are_the_rounds_in_the_current_configuration(self):
         self._eligible()
@@ -377,3 +407,26 @@ class ScoringApiTest(openIMISGraphQLTestCase):
                               headers={"HTTP_AUTHORIZATION": f"Bearer {self.token}"})
         rounds = json.loads(response.content)["data"]["appraisalRounds"]
         self.assertIn({"programme": "UMEP", "round": "2026-R1", "configured": True, "appraisals": 1}, rounds)
+
+
+class ReopenScoredTest(ScoringTestCase):
+    """An eligible appraisal is scored at once, so a wrong ELIGIBLE decision is corrected from SCORED."""
+
+    def test_a_scored_appraisal_is_reopened_until_the_shortlist_runs(self):
+        appraisal = self._eligible()
+        scoring.score_appraisal(appraisal, self.user)
+        self.assertIsNone(review.reopen_problem(Appraisal.objects.get(id=appraisal.id)))
+
+        reopened = review.reopen_screening(self.user, appraisal.id, "Turnover is from the wrong year")
+
+        self.assertEqual((reopened.status, reopened.eligibility, reopened.score, reopened.rank),
+                         ("DESK_SCREENING", None, None, None))
+        self.assertEqual(reopened.json_ext["reopened"][-1]["from"], "SCORED")
+
+    def test_not_once_the_round_is_ranked(self):
+        ranked, other = self._eligible(), self._eligible()
+        scoring.score_round(self.user, "UMEP", "2026-R1")
+        Appraisal.objects.filter(id=ranked.id).update(status="SHORTLISTED")
+
+        with self.assertRaisesMessage(ValidationError, "appraisal.not_reopenable: the UMEP 2026-R1 shortlist has run"):
+            review.reopen_screening(self.user, other.id, "x")

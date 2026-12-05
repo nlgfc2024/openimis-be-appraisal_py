@@ -105,10 +105,22 @@ class ProgrammeConfigTest(SimpleTestCase):
              "must be a positive integer."),
             (_with(["shortlist", "per_city"], {"Zomba": 1}),
              "programmes.UMEP.shortlist has unsupported keys: per_city."),
+            (_with(["shortlist", "places"], 1000),
+             "programmes.UMEP.shortlist.selection_strategy quotas add up to 1200 places, more than the 1000 places."),
         ]
         for programmes, message in cases:
             with self.subTest(message=message):
                 self.assertRejected(programmes, message)
+
+    def test_the_outcome_field_is_the_programmes_own(self):
+        """It is written to every ranked individual, so it can't be a registry field such as national_id."""
+        message = ("programmes.UMEP.shortlist.individual_field must be a lowercase name starting with 'umep_', e.g. "
+                   "'umep_2026_r1_desk_appraisal': it is written to every ranked individual, so it can't be a "
+                   "registry field.")
+        for field in ("national_id", "first_name", "umep_", "UMEP_2026_r1", "umep-2026", "", ["umep_x"]):
+            with self.subTest(field=field):
+                self.assertRejected(_with(["shortlist", "individual_field"], field), message)
+        validate_programmes(_with(["shortlist", "individual_field"], "umep_2027_r2_desk_appraisal"))
 
     def test_every_problem_is_reported(self):
         programmes = _with(["round"], "")

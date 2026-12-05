@@ -36,8 +36,8 @@ enrolment's scoring helpers), so a partial rollout won't boot. Deploy in this or
 `ModuleConfiguration` for module `appraisal` (layer `be`). Saved top-level keys replace the defaults. The
 configuration is checked when it is saved, and an invalid one is refused; every problem is reported with its
 path, e.g. `programmes.UMEP.eligibility[2].key`. It is checked again at start: a saved row that is invalid (written
-around the save check, or by an older version of the module) is logged as an error and disables the module's
-programmes. The backend still starts, the rights fall back to their defaults, and the module's queries and
+around the save check, or by an older version of the module), or that fails to load for another reason (e.g. an
+enrolment older than openimis-be-enrolment_py#14), is logged as an error and disables the module's programmes. The backend still starts, the rights fall back to their defaults, and the module's queries and
 mutations answer `appraisal.not_configured` with the problems until the configuration is fixed.
 
 ```json
@@ -78,7 +78,7 @@ mutations answer `appraisal.not_configured` with the problems until the configur
 | `eligibility` | The prerequisite checklist. Each item has a unique `key` and a `label`, and either a `strategy` (a calcrule_validations strategy run on `field`, with `params` and optional `location_type`), a `check` (`youth_ownership`, `co_financing`, with `params`), or neither for an item only an officer judges. See "Pre-fill from the application". |
 | `inputs` | Score inputs derived from answers and documents (`months_since`, `all_answered`, `document_stored`). |
 | `scoring` | Score components: `key`, `label`, `field`, `weight` and `scoring` in enrolment's weighted-score shape (`mapping` or `numeric_bands`); the total is normalised to `normalise_to` (default 100). |
-| `shortlist` | The round's rules, read from the current configuration when the shortlist runs (not kept with each appraisal): `places`, the round's shortlist places; optionally enrolment's `selection_strategy` dividing them (its `quotas`, e.g. per business city with `location_code` conditions, and `spillover`); and `individual_field`, the individual's `json_ext` field that receives the outcome. |
+| `shortlist` | The round's rules, read from the current configuration when the shortlist runs (not kept with each appraisal): `places`, the round's shortlist places; optionally enrolment's `selection_strategy` dividing them (its `quotas`, e.g. per business city with `location_code` conditions, whose counts add up to no more than `places`, and `spillover`); and `individual_field`, the individual's `json_ext` field that receives the outcome, named for the programme (e.g. `umep_2026_r1_desk_appraisal`). |
 
 Strategy and check names must exist; score rules are checked for shape here and in full by the scoring.
 
@@ -159,9 +159,12 @@ An officer answers checklist items and records the eligibility decision (Operati
   decision is added to `json_ext.eligibility_decisions` with the officer, time, comment and the items behind it.
 - Items can be answered, and a decision recorded, only while screening is open (`RECEIVED`, `DOCUMENT_CHECK`,
   `DESK_SCREENING`).
-- **Reopen** an `ELIGIBLE` or `INELIGIBLE` appraisal to correct a wrong decision, with a reason (the return
-  right): the decision is cleared, the appraisal goes back to `DESK_SCREENING`, and the reason is added to
-  `json_ext.reopened` with who and when. An appraisal already scored or shortlisted can't be reopened.
+- **Reopen** an `ELIGIBLE`, `INELIGIBLE` or `SCORED` appraisal to correct a wrong decision, with a reason (the
+  return right): the decision is cleared, the appraisal goes back to `DESK_SCREENING`, and the reason is added to
+  `json_ext.reopened` with who and when. An eligible appraisal is scored at once, so a wrong `ELIGIBLE` decision is
+  reopened from `SCORED`; its score and rank are cleared, and its score items (officer values included) are refreshed
+  if it is decided eligible again. A `SCORED` appraisal can be reopened only until its round's shortlist runs; a
+  shortlisted one can't.
 
 ## Document check and return for action
 
@@ -215,10 +218,15 @@ Annex 2B and the shortlist for physical due diligence (Operations Manual 4.1, st
   - Each appraisal belongs to the first quota it matches (`json_ext.shortlist_group`, e.g. `zomba`), or to the
     other places (none); `rank` is its position there.
   - It refuses while a score is missing or its basis changed unreviewed.
+  - Without `spillover`, it refuses when scored applicants match no quota (`appraisal.outside_quotas`), since no
+    place is open to them: add their quota, or reopen them and decide again. With `spillover` they compete for the
+    places the quotas leave.
   - Each appraisal keeps the run (who, when, and per group the places, ranked and shortlisted) in
     `json_ext.shortlist`, which the shortlist screen shows. With `shortlist.individual_field` set, the outcome is
     also written to that field of the individual's `json_ext`, through the individual service, for field validation
-    and enrolment to select from.
+    and enrolment to select from. The name must be the programme's own (lowercase, starting with the programme code
+    and `_`, e.g. `umep_2026_r1_desk_appraisal`), and a value other than an earlier outcome is never overwritten
+    (`appraisal.individual_field_in_use`).
   - Running it again recomputes, until the round is closed.
 - **Close.** `closeShortlist` makes the round's outcome final: its `SHORTLISTED` and `NOT_SHORTLISTED` appraisals move
   to stage `CLOSED` and the shortlist can't be run again for the round. It refuses while scored appraisals aren't

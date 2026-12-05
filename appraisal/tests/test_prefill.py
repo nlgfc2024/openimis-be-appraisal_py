@@ -445,7 +445,9 @@ class PrefillConfigTest(SimpleTestCase):
         self.assertRejected({"field": "dob", "strategy": "AgeRangeValidationStrategy", "check": "co_financing"},
                             message="programmes.UMEP.eligibility[0] has both a strategy and a check; use one.")
 
+    @patch("location.apps.LocationConfig.location_types", ["R", "D", "W", "V"])
     def test_location_type(self):
+        # The instance's location types, pinned so the test doesn't depend on where it runs
         self.assertRejected({"field": "biz_city", "strategy": "ValueInListValidationStrategy", "location_type": "X"},
                             message="programmes.UMEP.eligibility[0].location_type must be one of: R, D, W, V.")
 

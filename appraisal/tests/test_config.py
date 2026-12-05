@@ -108,6 +108,25 @@ class ProgrammeConfigTest(SimpleTestCase):
             validate_programmes(programmes)
         self.assertEqual(len(exc.exception.messages), 2)
 
+    def test_a_list_or_object_is_reported_not_raised(self):
+        """A value of the wrong type is an error message, not a TypeError at start."""
+        item = {"key": "rule", "label": "Rule", "field": "biz_city"}
+        cases = [
+            ({**item, "check": ["co_financing"]}, "programmes.UMEP.eligibility[0].check must be one of: "
+                                                  "co_financing, youth_ownership."),
+            ({**item, "check": {"name": "co_financing"}}, "programmes.UMEP.eligibility[0].check must be one of: "
+                                                          "co_financing, youth_ownership."),
+        ]
+        for eligibility, message in cases:
+            with self.subTest(message=message):
+                self.assertRejected(_with(["eligibility"], [eligibility]), message)
+        with patch("location.apps.LocationConfig.location_types", ["R", "D"]):
+            self.assertRejected(_with(["eligibility"], [{**item, "strategy": None, "location_type": ["R"]}]),
+                                "programmes.UMEP.eligibility[0].location_type must be one of: R, D.")
+        self.assertRejected(_with(["inputs"], {"months": {"derive": ["months_since"], "field": "start"}}),
+                            "programmes.UMEP.inputs.months.derive must be one of: all_answered, document_stored, "
+                            "months_since.")
+
     def test_rights_must_be_lists_of_codes(self):
         with self.assertRaisesMessage(ValidationError, "gql_query_appraisal_perms must be a list of right codes"):
             validate_config({**DEFAULT_CONFIG, "gql_query_appraisal_perms": 220001})
@@ -187,6 +206,13 @@ class ReadySavedConfigurationTest(TestCase):
         self.assertDisabled("programmes.UMEP.source_types")
         # Rights fall back to the defaults, not to the broken row's
         self.assertEqual(AppraisalConfig.gql_query_appraisal_perms, DEFAULT_CONFIG["gql_query_appraisal_perms"])
+
+    def test_any_error_loading_the_saved_row_disables_the_programmes(self):
+        """Not only an invalid row: e.g. an enrolment older than openimis-be-enrolment_py#14 raises ImportError."""
+        self._store(json.dumps({"programmes": {"UMEP": PROGRAMME}}))
+        failure = ImportError("cannot import name 'allocate_places' from 'enrolment.ranking'")
+        with patch("appraisal.config.validate_config", side_effect=[failure, None]):
+            self.assertDisabled("ImportError: cannot import name 'allocate_places'")
 
     def test_a_valid_saved_row_is_loaded_and_no_row_gives_the_defaults(self):
         self._store(json.dumps({"programmes": {"UMEP": PROGRAMME}}))

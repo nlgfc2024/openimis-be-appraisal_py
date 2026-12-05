@@ -188,6 +188,13 @@ class ReadySavedConfigurationTest(TestCase):
         # Rights fall back to the defaults, not to the broken row's
         self.assertEqual(AppraisalConfig.gql_query_appraisal_perms, DEFAULT_CONFIG["gql_query_appraisal_perms"])
 
+    def test_any_error_loading_the_saved_row_disables_the_programmes(self):
+        """Not only an invalid row: e.g. an enrolment older than openimis-be-enrolment_py#14 raises ImportError."""
+        self._store(json.dumps({"programmes": {"UMEP": PROGRAMME}}))
+        failure = ImportError("cannot import name 'allocate_places' from 'enrolment.ranking'")
+        with patch("appraisal.config.validate_config", side_effect=[failure, None]):
+            self.assertDisabled("ImportError: cannot import name 'allocate_places'")
+
     def test_a_valid_saved_row_is_loaded_and_no_row_gives_the_defaults(self):
         self._store(json.dumps({"programmes": {"UMEP": PROGRAMME}}))
         self.app.ready()

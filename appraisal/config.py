@@ -80,11 +80,13 @@ def _eligibility_item(errors, item, path):
         errors.append(f"{path}.strategy must be a strategy name, or null for an item only an officer judges.")
     elif strategy and ValidationStrategyStorage.choose_strategy(strategy) is None:
         errors.append(f"{path}.strategy '{strategy}' is not a calcrule_validations strategy.")
-    if check is not None and check not in CHECKS:
+    # Text first: a list or object would make the membership test raise TypeError instead of reporting
+    if check is not None and (not _is_text(check) or check not in CHECKS):
         errors.append(f"{path}.check must be one of: {', '.join(sorted(CHECKS))}.")
     if strategy and check:
         errors.append(f"{path} has both a strategy and a check; use one.")
-    if "location_type" in item and item["location_type"] not in location_types():
+    if "location_type" in item and (not _is_text(item["location_type"])
+                                    or item["location_type"] not in location_types()):
         errors.append(f"{path}.location_type must be one of: {', '.join(location_types())}.")
     if "field" in item and not _is_text(item["field"]):
         errors.append(f"{path}.field must be a non-empty string.")
@@ -93,7 +95,7 @@ def _eligibility_item(errors, item, path):
     params = item.get("params", {})
     if not isinstance(params, dict):
         errors.append(f"{path}.params must be an object.")
-    elif check in CHECKS:
+    elif _is_text(check) and check in CHECKS:
         errors.extend(params_errors(check, params, f"{path}.params"))
 
 
@@ -105,7 +107,7 @@ def _inputs(errors, inputs, path):
         return
     for name, spec in inputs.items():
         spec_path = f"{path}.{name}"
-        if not isinstance(spec, dict) or spec.get("derive") not in DERIVATIONS:
+        if not isinstance(spec, dict) or not _is_text(spec.get("derive")) or spec["derive"] not in DERIVATIONS:
             errors.append(f"{spec_path}.derive must be one of: {', '.join(sorted(DERIVATIONS))}.")
             continue
         needed = DERIVATIONS[spec["derive"]][1]

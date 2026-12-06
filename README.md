@@ -171,8 +171,8 @@ An officer answers checklist items and records the eligibility decision (Operati
   return right): the decision is cleared, the appraisal goes back to `DESK_SCREENING`, and the reason is added to
   `json_ext.reopened` with who and when. An eligible appraisal is scored at once, so a wrong `ELIGIBLE` decision is
   reopened from `SCORED`; its score and rank are cleared, and its score items (officer values included) are refreshed
-  if it is decided eligible again. A `SCORED` appraisal can be reopened only until its round's shortlist runs; a
-  shortlisted one can't.
+  if it is decided eligible again. A `SCORED` appraisal can be reopened only until its round's shortlist runs, and not
+  while one awaits approval; a shortlisted one can't.
 
 ## Document check and return for action
 

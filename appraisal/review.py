@@ -7,7 +7,7 @@ eligibility decision. Called by the GraphQL mutations; rights are checked there,
   asked for clarification.
 - A wrong decision is corrected by reopening the screening with a reason (the return right): the decision is
   cleared and the officer answers and decides again. ELIGIBLE, INELIGIBLE and SCORED appraisals can be reopened;
-  a SCORED one only until its round's shortlist runs, and reopening clears its score.
+  a SCORED one only until its round's shortlist runs or while it awaits approval, and reopening clears its score.
 - The decision follows the Annex 2A rule from the answers that count (the officer's, else the system's): any No
   is INELIGIBLE, otherwise any Pending is CLARIFICATION, otherwise ELIGIBLE. An item whose basis changed since
   the officer answered it must be answered again first, and the document check must be complete

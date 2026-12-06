@@ -423,9 +423,12 @@ class ReopenScoredTest(ScoringTestCase):
                          ("DESK_SCREENING", None, None, None))
         self.assertEqual(reopened.json_ext["reopened"][-1]["from"], "SCORED")
 
-    def test_not_once_the_round_is_ranked(self):
+    def test_not_once_the_round_is_ranked_or_its_shortlist_awaits_approval(self):
         ranked, other = self._eligible(), self._eligible()
         scoring.score_round(self.user, "UMEP", "2026-R1")
+        with patch("appraisal.approvals.pending_approval", return_value=True):
+            self.assertEqual(review.reopen_problem(Appraisal.objects.get(id=other.id)),
+                             "appraisal.approval_pending: a shortlist is awaiting approval")
         Appraisal.objects.filter(id=ranked.id).update(status="SHORTLISTED")
 
         with self.assertRaisesMessage(ValidationError, "appraisal.not_reopenable: the UMEP 2026-R1 shortlist has run"):

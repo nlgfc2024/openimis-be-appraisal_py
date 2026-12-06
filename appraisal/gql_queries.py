@@ -198,6 +198,12 @@ class AppraisalChangeGQLType(graphene.ObjectType):
     changes = graphene.JSONString(description="[{field, old, new}]; empty for the creation")
 
 
+class DocumentProblemGQLType(graphene.ObjectType):
+    """A document that keeps the document check open: required and not verified, or rejected."""
+    label = graphene.String()
+    status = graphene.String(description="SUBMITTED, OUTSTANDING or REJECTED")
+
+
 class DecisionPreviewGQLType(graphene.ObjectType):
     """What the checklist leads to now, by the rule decideAppraisalEligibility applies."""
     decision = graphene.String(description="ELIGIBLE, INELIGIBLE or CLARIFICATION; null while an item is unanswered")
@@ -206,6 +212,8 @@ class DecisionPreviewGQLType(graphene.ObjectType):
     unanswered = graphene.List(graphene.String, description="Keys of the rules with no answer yet")
     changed = graphene.List(graphene.String, description="Keys whose application changed since an officer answered")
     problem = graphene.String(description="Why the decision can't be recorded now (the mutation's refusal), or null")
+    documents = graphene.List(DocumentProblemGQLType, description="What keeps the document check open, as the "
+                                                                   "decision checks it; empty when it is complete")
 
 
 def _allowed(info, perms_name):
@@ -311,9 +319,9 @@ class AppraisalGQLType(DjangoObjectType):
         return (self.json_ext or {}).get(SHORTLIST_GROUP)
 
     def resolve_can_reopen(self, info):
-        from appraisal.review import REOPENABLE
+        from appraisal.review import reopen_problem
 
-        return _allowed(info, "gql_mutation_return_appraisal_perms") and self.status in REOPENABLE
+        return _allowed(info, "gql_mutation_return_appraisal_perms") and reopen_problem(self) is None
 
     def resolve_submission_id(self, info):
         return self.submission_id

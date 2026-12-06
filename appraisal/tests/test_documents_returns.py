@@ -116,6 +116,11 @@ class DocumentGatingTest(DocumentsTestCase):
                                                        "doc_business_registration (submitted), bank_statement_3m "
                                                        "(outstanding)"):
             review.decide_eligibility(self.user, self.appraisal.id)
+        # The page lists them from the preview, by the same rule, instead of keeping a copy of it
+        self.assertEqual(review.decision_preview(self.appraisal)["documents"], [
+            {"label": "doc_national_id", "status": "SUBMITTED"},
+            {"label": "doc_business_registration", "status": "SUBMITTED"},
+            {"label": "bank_statement_3m", "status": "OUTSTANDING"}])
 
     def test_a_rejected_document_blocks_the_decision_even_when_not_required(self):
         statement = self._document(self.submission, "bank_statement_3m")

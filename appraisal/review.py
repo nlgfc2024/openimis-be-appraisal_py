@@ -6,8 +6,8 @@ eligibility decision. Called by the GraphQL mutations; rights are checked there,
 - Items can be answered only while the screening is open: before an eligibility decision, or after one that
   asked for clarification.
 - A wrong decision is corrected by reopening the screening with a reason (the return right): the decision is
-  cleared and the officer answers and decides again. Only ELIGIBLE and INELIGIBLE appraisals can be reopened,
-  not those already scored or shortlisted.
+  cleared and the officer answers and decides again. ELIGIBLE, INELIGIBLE and SCORED appraisals can be reopened;
+  a SCORED one only until its round's shortlist runs, and reopening clears its score.
 - The decision follows the Annex 2A rule from the answers that count (the officer's, else the system's): any No
   is INELIGIBLE, otherwise any Pending is CLARIFICATION, otherwise ELIGIBLE. An item whose basis changed since
   the officer answered it must be answered again first, and the document check must be complete
@@ -27,7 +27,8 @@ Eligibility, Stage, Status = Appraisal.Eligibility, Appraisal.Stage, Appraisal.S
 OPEN_STATUSES = (Status.RECEIVED, Status.DOCUMENT_CHECK, Status.DESK_SCREENING)
 DECISION_LOG = "eligibility_decisions"
 REOPEN_LOG = "reopened"
-REOPENABLE = (Status.ELIGIBLE, Status.INELIGIBLE)
+# An eligible appraisal is scored straight away, so a wrong ELIGIBLE decision is corrected from SCORED
+REOPENABLE = (Status.ELIGIBLE, Status.INELIGIBLE, Status.SCORED)
 
 
 def _locked_appraisal(appraisal_id, user):
@@ -61,7 +62,9 @@ def decision_preview(appraisal):
     that count (any No is INELIGIBLE, else any Pending CLARIFICATION, else ELIGIBLE; None while an item is
     unanswered), the ``results`` by key, the ``ineligible``, ``pending``, ``unanswered`` and ``changed`` keys, and
     ``problem``, the refusal that stops the decision now (an unanswered or changed item, or an incomplete document
-    check), or None."""
+    check), or None, and ``documents``, what keeps the document check open: [{"label", "status"}]."""
+    from appraisal.documents import documents_problems
+
     checklist = appraisal.items.filter(kind=AppraisalItem.Kind.ELIGIBILITY, is_deleted=False)
     items = {item.key: item for item in checklist}
     keys = [rule["key"] for rule in (appraisal.config_snapshot or {}).get("eligibility", [])]
@@ -83,16 +86,14 @@ def decision_preview(appraisal):
         problem = f"appraisal.answers_changed: review {', '.join(changed)} again"
     else:
         problem = None
-    if problem is None:
-        from appraisal.documents import documents_problems
-
-        problems = documents_problems(appraisal)
-        if problems:
-            listed = ", ".join(f"{label} ({status.lower()})" for label, status in problems)
-            problem = f"appraisal.documents_incomplete: {listed}"
+    documents = documents_problems(appraisal)
+    if problem is None and documents:
+        listed = ", ".join(f"{label} ({status.lower()})" for label, status in documents)
+        problem = f"appraisal.documents_incomplete: {listed}"
     return {"decision": decision, "results": results, "unanswered": unanswered, "changed": changed,
             "ineligible": [key for key, result in results.items() if result == Result.NO],
-            "pending": [key for key, result in results.items() if result == Result.PENDING], "problem": problem}
+            "pending": [key for key, result in results.items() if result == Result.PENDING], "problem": problem,
+            "documents": [{"label": label, "status": status} for label, status in documents]}
 
 
 def _decision(appraisal):
@@ -187,12 +188,35 @@ def apply_decision_approval(approval, user):
                     requested_by=approval.requested_by, approved_by=user)
 
 
+def reopen_problem(appraisal):
+    """Why the appraisal's decision can't be reopened now, or None (the rule reopen_screening applies)."""
+    from appraisal.approvals import Kind as ApprovalKind, check_not_pending
+
+    if appraisal.status not in REOPENABLE:
+        return f"appraisal.not_reopenable: the appraisal is {appraisal.get_status_display().lower()}"
+    if appraisal.status == Status.SCORED:
+        # Once the round is ranked, a changed decision would change everyone's places: rerun after reopening instead
+        from appraisal.scoring import OUTCOMES
+
+        ranked = Appraisal.objects.filter(programme=appraisal.programme, round=appraisal.round, status__in=OUTCOMES,
+                                          is_deleted=False)
+        if ranked.exists():
+            return f"appraisal.not_reopenable: the {appraisal.programme} {appraisal.round} shortlist has run"
+        try:
+            check_not_pending(ApprovalKind.SHORTLIST, appraisal.programme, appraisal.round)
+        except ValidationError as exc:
+            return exc.messages[0]
+    return None
+
+
 @transaction.atomic
 def reopen_screening(user, appraisal_id, reason):
-    """Clear the eligibility decision so the screening can be done again; returns the appraisal."""
+    """Clear the eligibility decision (and a scored appraisal's score) so the screening can be done again; returns
+    the appraisal."""
     appraisal = _locked_appraisal(appraisal_id, user)
-    if appraisal.status not in REOPENABLE:
-        raise ValidationError(f"appraisal.not_reopenable: the appraisal is {appraisal.get_status_display().lower()}")
+    problem = reopen_problem(appraisal)
+    if problem:
+        raise ValidationError(problem)
     reason = (reason or "").strip()
     if not reason:
         raise ValidationError("appraisal.reason_required: say why the decision is being corrected")
@@ -201,5 +225,7 @@ def reopen_screening(user, appraisal_id, reason):
     appraisal.json_ext = {**(appraisal.json_ext or {}), REOPEN_LOG: [*log, entry]}
     appraisal.eligibility = None
     appraisal.stage, appraisal.status = Stage.DESK_SCREENING, Status.DESK_SCREENING
+    # Score items stay, officer values included; they are refreshed if the appraisal is decided eligible again
+    appraisal.score, appraisal.rank = None, None
     appraisal.save(user=user)
     return appraisal

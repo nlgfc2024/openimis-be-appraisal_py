@@ -220,8 +220,8 @@ def quota_groups(appraisals, rules):
 
 def _allocate(appraisals, rules):
     """Fill the round's places with enrolment's selector. Returns (selected individual ids, groups, group of each
-    appraisal), the groups [{"group", "places", "ranked", "shortlisted"}] per quota then the places left over
-    (group None)."""
+    appraisal, applicants outside every quota with no place open to them), the groups [{"group", "places", "ranked",
+    "shortlisted"}] per quota then the places left over (group None)."""
     from enrolment.ranking import allocate_places
 
     places = rules["places"]
@@ -236,7 +236,8 @@ def _allocate(appraisals, rules):
     if outside or (spillover and left):
         groups.append({"group": None, "places": left if spillover else 0, "ranked": outside,
                        "shortlisted": fill["unreserved"]})
-    return set(selected), groups, group_of
+    stranded = outside if quotas and not spillover else 0
+    return set(selected), groups, group_of, stranded
 
 
 def _check_round_open(programme, round):
@@ -267,7 +268,12 @@ def _rank_round(user, programme, round):
         raise ValidationError(f"appraisal.scores_missing: {len(unscored)} appraisals without a score")
 
     appraisals.sort(key=_order)
-    selected, groups, group_of = _allocate(appraisals, rules)
+    selected, groups, group_of, stranded = _allocate(appraisals, rules)
+    # Without spillover, scored applicants outside every quota have no place to win; say so instead of
+    # quietly marking them NOT_SHORTLISTED (e.g. a city answered that has no quota)
+    if stranded:
+        raise ValidationError(f"appraisal.outside_quotas: {stranded} scored applicants match no quota, so they "
+                              "can't be shortlisted; add their quota, or reopen and decide them again")
     positions, outcomes = {}, []
     for appraisal in appraisals:
         group = group_of[appraisal.id]
@@ -344,8 +350,13 @@ def _record_on_individual(individual, field, status, user):
     """Write the outcome to the individual's ``field`` through the individual service, for field validation."""
     from individual.services import IndividualService
 
-    if (individual.json_ext or {}).get(field) == status:
+    current = (individual.json_ext or {}).get(field)
+    if current == status:
         return
+    # Only ever replace an earlier outcome: any other value means the key holds someone else's data
+    if current not in (None, "", *OUTCOMES):
+        raise ValidationError(f"appraisal.individual_field_in_use: individual {individual.id} already has "
+                              f"{field}={current!r}; set another shortlist.individual_field")
     result = IndividualService(user).update({"id": individual.id,
                                              "json_ext": {**(individual.json_ext or {}), field: status}})
     if not result or not result.get("success"):

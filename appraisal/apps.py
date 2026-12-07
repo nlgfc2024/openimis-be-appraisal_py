@@ -85,6 +85,18 @@ class AppraisalConfig(AppConfig):
             self._load_config(copy.deepcopy(DEFAULT_CONFIG))
             logger.error("The saved %s configuration is invalid, so no programme is appraised until it is fixed: %s",
                          self.name, AppraisalConfig.config_error, exc_info=not isinstance(exc, ValidationError))
+        from appraisal import receivers
+
+        receivers.connect()
+        from core.service_signals import ServiceSignalBindType
+        from core.signals import bind_service_signal
+
+        from appraisal.approvals import authorize_task_completion, authorize_task_vote, on_task_complete
+
+        bind_service_signal("task_service.resolve_task", authorize_task_vote, bind_type=ServiceSignalBindType.BEFORE)
+        bind_service_signal("task_service.complete_task", authorize_task_completion,
+                            bind_type=ServiceSignalBindType.BEFORE)
+        bind_service_signal("task_service.complete_task", on_task_complete, bind_type=ServiceSignalBindType.AFTER)
 
     def _validate_module_config(self, instance):
         """Reject an invalid configuration on save, before the next restart reads it."""

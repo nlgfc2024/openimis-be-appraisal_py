@@ -1,6 +1,6 @@
 """Shape of the appraisal module configuration. Every problem is reported with its path, e.g.
-``programmes.UMEP.eligibility[2].key``. Strategy and check names must exist; score rules are checked for
-shape (their points by the scoring)."""
+``programmes.UMEP.eligibility[2].key``. Strategy and check names must exist; score rules are checked with
+enrolment's validate_scoring."""
 import re
 
 from django.core.exceptions import ValidationError
@@ -11,7 +11,7 @@ PROGRAMME_KEYS = {"description", "source_types", "round", "eligibility", "inputs
 ELIGIBILITY_KEYS = {"key", "label", "field", "strategy", "check", "params", "location_type"}
 SCORING_KEYS = {"normalise_to", "components"}
 COMPONENT_KEYS = {"key", "label", "field", "weight", "scoring"}
-SHORTLIST_KEYS = {"size", "per_city"}
+SHORTLIST_KEYS = {"places", "selection_strategy", "individual_field"}
 # Rules of the whole round, read from the current configuration when used; an appraisal's snapshot keeps the rest
 ROUND_KEYS = {"shortlist"}
 
@@ -130,6 +130,13 @@ def _score_component(errors, item, path):
         errors.append(f"{path}.weight must be a positive number.")
     if not isinstance(item.get("scoring"), dict):
         errors.append(f"{path}.scoring must be an object.")
+        return
+    from enrolment.ranking import validate_scoring
+
+    try:
+        validate_scoring(item["scoring"], f"{path}.scoring")
+    except ValidationError as exc:
+        errors.extend(exc.messages)
 
 
 def _scoring(errors, scoring, path):
@@ -147,23 +154,43 @@ def _scoring(errors, scoring, path):
     _keyed_items(errors, components, f"{path}.components", _score_component)
 
 
-def _shortlist(errors, shortlist, path):
+def _shortlist(errors, shortlist, path, code):
+    """``places`` for the round, optionally divided by enrolment's ``selection_strategy`` (its quotas, e.g. per
+    city, and ``spillover``), and the individual's ``individual_field`` that receives the outcome."""
     if not isinstance(shortlist, dict):
         errors.append(f"{path} must be an object.")
         return
     _unexpected(errors, shortlist, SHORTLIST_KEYS, path)
-    if "size" not in shortlist and "per_city" not in shortlist:
-        errors.append(f"{path} needs size, per_city, or both.")
-    if "size" in shortlist and not _positive_int(shortlist["size"]):
-        errors.append(f"{path}.size must be a positive whole number.")
-    if "per_city" in shortlist:
-        per_city = shortlist["per_city"]
-        if not isinstance(per_city, dict) or not per_city:
-            errors.append(f"{path}.per_city must be a non-empty object of city: places.")
+    places = shortlist.get("places")
+    if not _positive_int(places):
+        errors.append(f"{path}.places must be a positive whole number: the round's shortlist places.")
+    if "selection_strategy" in shortlist:
+        from django.core.exceptions import ValidationError as Invalid
+        from enrolment.ranking import normalise_selection_strategy
+        from individual.models import Individual
+
+        try:
+            strategy = normalise_selection_strategy(shortlist["selection_strategy"], Individual)
+        except Invalid as exc:
+            errors.extend(f"{path}.selection_strategy: {message}" for message in exc.messages)
         else:
-            for city, places in per_city.items():
-                if not _is_text(city) or not _positive_int(places):
-                    errors.append(f"{path}.per_city['{city}'] must be a positive whole number of places.")
+            # allocate_places would otherwise cut the later quotas silently
+            counted = sum(quota.get("count", 0) for quota in strategy["quotas"])
+            if _positive_int(places) and counted > places:
+                errors.append(f"{path}.selection_strategy quotas add up to {counted} places, more than the "
+                              f"{places} places.")
+    if "individual_field" in shortlist:
+        _individual_field(errors, shortlist["individual_field"], f"{path}.individual_field", code)
+
+
+def _individual_field(errors, field, path, code):
+    """The outcome is written to the individual's json_ext under this name, so it must be one the registry can't be
+    using: the programme's own, e.g. ``umep_2026_r1_desk_appraisal``, never ``national_id`` or ``first_name``."""
+    prefix = f"{str(code).lower()}_"
+    if not _is_text(field) or not re.fullmatch(r"[a-z][a-z0-9_]*", field) or not field.startswith(prefix) \
+            or field == prefix:
+        errors.append(f"{path} must be a lowercase name starting with '{prefix}', e.g. '{prefix}2026_r1_desk_"
+                      f"appraisal': it is written to every ranked individual, so it can't be a registry field.")
 
 
 def _programme(errors, code, programme, path):
@@ -184,7 +211,7 @@ def _programme(errors, code, programme, path):
     if "scoring" in programme:
         _scoring(errors, programme["scoring"], f"{path}.scoring")
     if "shortlist" in programme:
-        _shortlist(errors, programme["shortlist"], f"{path}.shortlist")
+        _shortlist(errors, programme["shortlist"], f"{path}.shortlist", code)
 
 
 def validate_programmes(programmes, path="programmes"):

@@ -30,6 +30,8 @@ enrolment's scoring helpers), so a partial rollout won't boot. Deploy in this or
 4. openimis-be-household_validation_py#48: `requires_json_ext`, which selects shortlisted applicants.
 5. This module and openimis-fe-appraisal_js, with their `openimis.json` entries in the backend and frontend hubs.
 6. The programme's configuration (for UMEP, nlgfc2024/coremis-configs#11), applied last.
+7. With `approval` on, a task group for source `appraisal` with the supervisors as members (completion policy
+   `ANY`). Without one the approval task can't be actioned, and a pending shortlist blocks running it again.
 
 ## Configuration
 
@@ -65,7 +67,9 @@ mutations answer `appraisal.not_configured` with the problems until the configur
            "when": [{"derived": "location_code", "answer": "biz_city", "location_type": "R", "value": "ZA"}]}
         ]},
         "individual_field": "umep_2026_r1_desk_appraisal"
-      }
+      },
+      "approval": {"shortlist": true, "eligibility": false},
+      "report": {"breakdowns": [{"key": "sector", "label": "Sector", "field": "primary_sector"}]}
     }
   }
 }
@@ -79,17 +83,21 @@ mutations answer `appraisal.not_configured` with the problems until the configur
 | `inputs` | Score inputs derived from answers and documents (`months_since`, `all_answered`, `document_stored`). |
 | `scoring` | Score components: `key`, `label`, `field`, `weight` and `scoring` in enrolment's weighted-score shape (`mapping` or `numeric_bands`); the total is normalised to `normalise_to` (default 100). |
 | `shortlist` | The round's rules, read from the current configuration when the shortlist runs (not kept with each appraisal): `places`, the round's shortlist places; optionally enrolment's `selection_strategy` dividing them (its `quotas`, e.g. per business city with `location_code` conditions, whose counts add up to no more than `places`, and `spillover`); and `individual_field`, the individual's `json_ext` field that receives the outcome, named for the programme (e.g. `umep_2026_r1_desk_appraisal`). |
+| `documents` | The document check: `required` document types, optionally only `when` an answer is one of `in`. |
+| `approval` | Round rule, read from the current configuration. `shortlist` and/or `eligibility`: `true` holds the shortlist / each eligibility decision for a supervisor's approval in tasks_management. |
+| `report` | Round rule, read from the current configuration. `breakdowns`: application fields (`key`, `label`, `field`) the report counts appraisals by, e.g. the sector. |
 
 Strategy and check names must exist; score rules are checked for shape here and in full by the scoring.
 
 ## Data model
 
-Both models keep every change in a history table (`simple_history`) with the user and time (Operations
+Every model keeps every change in a history table (`simple_history`) with the user and time (Operations
 Manual 8.11), and are soft-deleted (`is_deleted`).
 
 | Model | Holds |
 | --- | --- |
 | `Appraisal` (`HistoryBusinessModel`) | One per person, `programme` and `round` (unique among active appraisals): the `submission` appraised (msr_etl `KoboSubmission`), `stage`, `status`, `eligibility`, `score`, `rank`, and `config_snapshot`, the programme's rules when it was created. |
+| `AppraisalApproval` (`HistoryModel`) | A shortlist (per round) or eligibility decision (per appraisal) held for approval: `kind`, `status` (`PENDING`, `APPROVED`, `REJECTED`, `FAILED` with the `outcome`), the change in `proposal`, the `summary` the supervisor sees, its tasks_management `task`, and who asked and decided when. One pending per round or appraisal. |
 | `AppraisalItem` (`HistoryModel`) | One per checklist item (`ELIGIBILITY`, a result: `YES` / `NO` / `PENDING`) or score component (`SCORE`, points), unique per appraisal, kind and `key`. The system's value with its `basis`, and the officer's value with `evidence`, `comment`, `decided_by` and `decided_at`. |
 
 - **Stage and status.** `stage` is where the application is: `DOCUMENT_CHECK`, `DESK_SCREENING`, `DESK_SCORING`, `SHORTLISTING`, `CLOSED`. `status` is its outcome so far: `RECEIVED`, `DOCUMENT_CHECK`, `DESK_SCREENING`, `ELIGIBLE`, `INELIGIBLE`, `SCORED`, `SHORTLISTED`, `NOT_SHORTLISTED`, `RETURNED` (8.13). A returned application keeps the stage it was returned from.
@@ -163,8 +171,8 @@ An officer answers checklist items and records the eligibility decision (Operati
   return right): the decision is cleared, the appraisal goes back to `DESK_SCREENING`, and the reason is added to
   `json_ext.reopened` with who and when. An eligible appraisal is scored at once, so a wrong `ELIGIBLE` decision is
   reopened from `SCORED`; its score and rank are cleared, and its score items (officer values included) are refreshed
-  if it is decided eligible again. A `SCORED` appraisal can be reopened only until its round's shortlist runs; a
-  shortlisted one can't.
+  if it is decided eligible again. A `SCORED` appraisal can be reopened only until its round's shortlist runs, and not
+  while one awaits approval; a shortlisted one can't.
 
 ## Document check and return for action
 
@@ -233,6 +241,36 @@ Annex 2B and the shortlist for physical due diligence (Operations Manual 4.1, st
   ranked yet. Later applications are still screened and scored.
 - A programme without score components stops at eligibility.
 
+## Approval and reports
+
+**Supervisor approval** (Operations Manual 8.12), when the programme sets `approval`:
+
+- `shortlistAppraisals` ranks the round as usual but keeps the shortlist in an `AppraisalApproval` and opens a task
+  in tasks_management (source `appraisal`, business event `appraisal_shortlist`) instead of changing the
+  appraisals. A decision (`decideAppraisalEligibility`) is held the same way (`appraisal_eligibility`), and the
+  appraisal's checklist can't be answered or decided while it waits.
+- The task is approved or rejected in the Tasks screen by the task group handling source `appraisal`, under its
+  completion policy. It is a shared task (`benefit_plan_is_shared`): appraisals belong to no benefit plan, so
+  plan-restricted approvers still see it. With a tasks_management that has no shared tasks, it is a plain task.
+- Approving needs `gql_mutation_approve_appraisal_perms`, and the approver can't be the officer who asked
+  (`appraisal.own_change`). Both are checked when the vote to approve is cast (`resolveTask`), so a refused vote is
+  not recorded and the supervisor sees why, and again before the task completes; the task stays open for someone who
+  may approve it. The officer who asked may still reject it, to withdraw the change.
+- A decision waiting for approval can't be returned for action (`appraisal.approval_pending`); approve or reject it
+  first. The task names the applicant and the decision, not the national ID.
+- On approval the change is checked against the appraisals as they are now: the round must rank exactly as
+  proposed, the checklist must still lead to the same decision with the same answers. It is then applied, the log
+  naming who asked and who approved. Otherwise, or when rejected, nothing changes: the approval ends `FAILED` (with
+  the reason, e.g. `appraisal.shortlist_changed`) or `REJECTED`, and the officer runs it again.
+- One shortlist per round and one decision per appraisal wait at a time (`appraisal.approval_pending`).
+
+**Report** (`appraisalReport`), over the appraisals the user may see, for a programme's round (its latest by
+default): totals by status and stage; by shortlist quota (e.g. city, the first quota of the round's current
+`selection_strategy` each applicant matches; `city` holds the quota key) with places, eligible, ineligible,
+clarifications, scored and shortlisted; by each configured breakdown; the document check of the appraisals still
+being screened (incomplete, outstanding, to review, rejected); and what awaits action: not started, documents to
+review or missing, clarifications, answers changed, returned, and approvals pending.
+
 ## GraphQL API
 
 ```graphql
@@ -271,6 +309,9 @@ query {
   values that count; score items also give `maxPoints`. `documents` is the document check (`documentsComplete`),
   `returns` the returns for action. `history` lists the changes to the appraisal and its
   items (field, old, new), newest first.
+- `pendingApproval` and `approvals` give the appraisal's eligibility decisions held for approval;
+  `appraisalApprovals(programme, round, kind)` lists a round's approvals (the shortlist's among them), newest
+  first; `appraisalReport(programme, round)` is the report above. Both need `gql_query_appraisal_perms`.
 - The application's answers and documents are read with msr_etl's `koboApplications(individualId)` and
   `applicantDocuments(individualId)`, under msr_etl's own rights.
 
@@ -300,7 +341,7 @@ reports why, e.g. `appraisal.evidence_required` or `appraisal.answers_changed`.
 | Shortlist | 220004 | `gql_mutation_shortlist_appraisal_perms` |
 | Review documents | 220005 | `gql_mutation_review_document_perms` |
 | Return for action, reopen a decision | 220006 | `gql_mutation_return_appraisal_perms` |
-| Approve | 220007 | `gql_mutation_approve_appraisal_perms` |
+| Approve (a supervisor approving a held shortlist or decision in Tasks) | 220007 | `gql_mutation_approve_appraisal_perms` |
 
 The 220000 block is reserved for this module; a test fails if another installed module defaults to one of
 these codes. Rights are given to roles in the usual openIMIS role administration.

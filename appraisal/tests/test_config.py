@@ -53,6 +53,13 @@ def _with(path, value):
     return {"UMEP": programme}
 
 
+def _percentage_quota(percentage):
+    """PROGRAMME with Blantyre's quota as ``percentage`` of the places instead of a count."""
+    programmes = _with(["shortlist", "selection_strategy", "quotas", 0, "count"], ...)
+    programmes["UMEP"]["shortlist"]["selection_strategy"]["quotas"][0]["percentage"] = percentage
+    return programmes
+
+
 class ProgrammeConfigTest(SimpleTestCase):
     def assertRejected(self, programmes, message):
         with self.assertRaises(ValidationError) as exc:
@@ -107,6 +114,9 @@ class ProgrammeConfigTest(SimpleTestCase):
              "programmes.UMEP.shortlist has unsupported keys: per_city."),
             (_with(["shortlist", "places"], 1000),
              "programmes.UMEP.shortlist.selection_strategy quotas add up to 1200 places, more than the 1000 places."),
+            # Blantyre's 526 as 50% of 1200 is 600, so 600 + 104 + 401 + 169
+            (_percentage_quota(50),
+             "programmes.UMEP.shortlist.selection_strategy quotas add up to 1274 places, more than the 1200 places."),
         ]
         for programmes, message in cases:
             with self.subTest(message=message):

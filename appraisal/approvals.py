@@ -69,16 +69,11 @@ def request_approval(user, kind, programme, round, proposal, summary, appraisal=
 
 def _task_service(user, task):
     """A TaskService that opens ``task`` as a shared task: appraisals belong to no benefit plan, so with benefit-plan
-    access control on, plan-restricted approvers still see it. tasks_management versions before shared tasks
-    (no ``trusted_internal``) open a plain task."""
-    import inspect
-
+    access control on, plan-restricted approvers still see it."""
     from tasks_management.services import TaskService
 
-    if "trusted_internal" in inspect.signature(TaskService.__init__).parameters:
-        task["benefit_plan_is_shared"] = True
-        return TaskService(user, trusted_internal=True)
-    return TaskService(user)
+    task["benefit_plan_is_shared"] = True
+    return TaskService(user, trusted_internal=True)
 
 
 def _approval_problem(approval, user):

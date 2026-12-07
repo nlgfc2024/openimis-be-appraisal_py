@@ -1,6 +1,7 @@
 """Shape of the appraisal module configuration. Every problem is reported with its path, e.g.
 ``programmes.UMEP.eligibility[2].key``. Strategy and check names must exist; score rules are checked with
 enrolment's validate_scoring."""
+import math
 import re
 
 from django.core.exceptions import ValidationError
@@ -200,11 +201,14 @@ def _shortlist(errors, shortlist, path, code):
         except Invalid as exc:
             errors.extend(f"{path}.selection_strategy: {message}" for message in exc.messages)
         else:
-            # allocate_places would otherwise cut the later quotas silently
-            counted = sum(quota.get("count", 0) for quota in strategy["quotas"])
-            if _positive_int(places) and counted > places:
-                errors.append(f"{path}.selection_strategy quotas add up to {counted} places, more than the "
-                              f"{places} places.")
+            # allocate_places would otherwise cut the later quotas silently; a percentage reserves its share of places
+            if _positive_int(places):
+                counted = sum(quota["count"] if quota.get("count") is not None
+                              else math.floor(places * quota.get("percentage", 0) / 100)
+                              for quota in strategy["quotas"])
+                if counted > places:
+                    errors.append(f"{path}.selection_strategy quotas add up to {counted} places, more than the "
+                                  f"{places} places.")
     if "individual_field" in shortlist:
         _individual_field(errors, shortlist["individual_field"], f"{path}.individual_field", code)
 

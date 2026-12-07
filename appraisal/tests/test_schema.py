@@ -124,7 +124,7 @@ class AppraisalApiTest(openIMISGraphQLTestCase):
 
     def test_the_page_is_told_what_the_user_may_do(self):
         query = """query ($id: ID) { appraisal(id: $id) { edges { node { canScreen canDecide canReopen
-            decisionPreview { decision pending unanswered changed problem } } } } }"""
+            decisionPreview { decision pending unanswered changed problem documents { label status } } } } } }"""
 
         def node(token):
             response = self.query(query, variables={"id": str(self.appraisal_a.id)},
@@ -134,7 +134,8 @@ class AppraisalApiTest(openIMISGraphQLTestCase):
         screener = node(self.screener_token)
         self.assertEqual((screener["canScreen"], screener["canDecide"], screener["canReopen"]), (True, True, False))
         self.assertEqual(screener["decisionPreview"], {"decision": "CLARIFICATION", "pending": ["co_financing"],
-                                                       "unanswered": [], "changed": [], "problem": None})
+                                                       "unanswered": [], "changed": [], "problem": None,
+                                                       "documents": []})
         viewer = node(self.viewer_token)
         self.assertEqual((viewer["canScreen"], viewer["canDecide"]), (False, False))
         Appraisal.objects.filter(id=self.appraisal_a.id).update(status="INELIGIBLE")
